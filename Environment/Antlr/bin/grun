@@ -1,0 +1,346 @@
+#!/bin/bash
+
+addToClassPath()
+{
+   local newElem
+   if [ "$1" == "." ]; then
+      newElem="."
+   else
+      newElem=$(realpath "$1" 2>/dev/null)
+      if [ "$newElem" == "" ]; then
+         echo "Error: -cp path '$1' does not exist"
+         exit -1
+      fi
+   fi
+
+   if [[ ":$CLASSPATH:" = "::" ]]; then
+      CLASSPATH="$newElem"
+      export CLASSPATH
+	   # echo "CLASSPATH = $CLASSPATH"
+   elif [[ ":$CLASSPATH:" != *":$newElem:"* ]]; then
+      CLASSPATH="$newElem:$CLASSPATH"
+	   # echo "CLASSPATH = $CLASSPATH"
+   fi
+}
+_usageDescription ()
+{
+   cat <<USAGE
+Usage: grun grammarName startRuleName inputFiles [options]
+
+Where:
+   grammarName
+      Is the name of the grammar.
+   startRuleName
+      Is the start rule
+   inputFiles
+      The file(s) to parse
+
+With no options parses the input file(s) using the grammar & start rule.
+No output is produced unless the grammar itself produces it.
+
+Command Options:
+
+   -cp, --class-path
+      Directory of .class files, or .jar file, to add to CLASSPATH. Path follows
+      option separated by space or an equals sign (e.g. -cp path or -cp=path).
+      The directory/jar should contain the compiled version of grammarName, if
+      omitted grammarName must already be accessible via CLASSPATH.
+
+   -enc, -encoding
+      File encoding to use, default is UTF-8. Encoding follows option 
+      separated by space or an equals sign (e.g. -e UTF-8 or -e=UTF-8).
+      Encoding must be a standard Java encoding name, grun does not check.
+
+   -rt, --reduce-tree
+      Squash long runs of single parent/child non-terminal nodes. E.g.
+         A -> B -> C -> D -> E
+      where A is the start rule or an only child, and E is a terminal or multi-child
+      node is squashed to:
+         A -> D -> E
+      Ignored unless grammar parser supports “reduceTree” & “reduceAllChildren”
+      Java parameters.
+
+   -frt, --fully-reduce-tree
+      As -rt but without the requirement that A be an only child. E.g.
+              Y
+            /
+         X -> A -> B -> C -> D -> E
+      where E is a terminal or multi-child node is squashed to:
+              Y
+            /
+         X -> D -> E
+      Ignored unless grammar parser supports “reduceTree” & “reduceAllChildren”
+      Java parameters.
+
+   -h, -?, --help
+      Displays this help and exits
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+
+TestRig Options:
+
+   These options are passed on to TestRig.
+
+   -gui
+      Show a graphical representation of the parse tree
+   -tokens
+      Produce a list of the lexical tokens parse. Use redirection to store in a file.
+   -tree
+      Produce a Lisp-ish dump of the parse tree. Use redirection to store in a file.
+   -ps file.ps
+      Produce a postscript version of the parse tree.
+      Note: The -gui option presents options to save SVG and PNG versions of the
+      parse tree. Due to a TestRig bug SVG files might need to be fixed using
+      the “TextModify” command.
+   -trace
+   -diagnostics
+   -SLL
+      See the ANTLR/TestRig documenation (i.e. read the source)
+USAGE
+}
+
+##########################################################################################
+
+# functions from our common.bash library
+# we don't use the library as antlr/grun are independent commands
+
+# Display usage message, the per script text must be sent to stdout by _usageDescription
+# With optional error message and exit code the output will be redirected to stderr
+
+usage() # [optErrorMsg [optExitCode]]
+{
+   # name the parameters
+   local _optErrorMsg="$1"
+   local _optExitCode="${2:--1}" # default to -1
+   
+   # if optErrorMsg exists send all output to stderr
+   if [ "$_optErrorMsg" != "" ]; then
+      echo "Error: $_optErrorMsg" 1>&2
+      echo 1>&2
+      _usageDescription 1>&2
+      echo 1>&2
+      exit $_optExitCode
+   else
+      echo
+      _usageDescription
+      echo
+   fi
+}
+
+# Send errorMsg to stderr
+
+errorEcho() # any number of args
+{
+   echo "$@" 1>&2
+}
+
+# Send errorMsg to stderr and exit with provided exit code or -1
+
+errorExit() # errorMsg [optExitCode]
+{
+   # name the parameters
+   local _errorMsg="$1"
+   local _exitCode="${2:--1}" # default to -1
+   
+   echo "ERROR: $_errorMsg" 1>&2
+   exit $_exitCode
+}
+
+##########################################################################################
+
+# scan all args
+
+grammarName=
+startRuleName=
+declare -a inputFiles
+
+encoding=
+classPath=
+doReduce=no
+doFullReduce=no
+beVerbose=false
+beQuiet=false
+
+declare -a testRigArgs
+psFile=
+
+requireArgument=
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -rt|--reduce-tree)
+            doReduce=yes
+            ;;
+         -frt|--full-reduce-tree)
+            doReduce=yes
+            doFullReduce=yes
+            ;;
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            beVerbose=true # so we can take note of this parameter ourselves
+            ;;
+         -q|--quiet)
+            beQuiet=true   # so we can take note of this parameter ourselves
+            ;;
+         -gui|-tree|-tokens|-trace|-diagnostics|-SLL)
+            testRigArgs+=($i)
+            ;;
+         -ps=*)
+            if [[ "$psFile" == "" ]]; then
+               psFile="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -ps)
+            if [[ "$psFile" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -enc=*|--encoding=*)
+            if [[ "$encoding" == "" ]]; then
+               encoding="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -enc|-encoding)
+            if [[ "$encoding" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -cp=*|--class-path=*)
+            if [[ "$classPath" == "" ]]; then
+               classPath="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -cp|--classpath)
+            if [[ "$classPath" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$grammarName" == "" ]]; then
+               grammarName="$i"
+            elif [[ "$startRuleName" == "" ]]; then
+               startRuleName="$i"
+            elif [[ "$i" != "" ]]; then
+               inputFiles+=("$i")
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            -ps)
+               psFile="$i"
+               requireArgument=""
+               ;;
+            -enc|--encoding)
+               encoding="$i"
+               requireArgument=""
+               ;;
+            -cp|--class-path)
+               classPath="$i"
+               requireArgument=""
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi      
+   fi
+done
+
+# check last command line option isn’t missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+# sanity checks
+
+if [[ "$grammarName" == "" ]]; then
+   usage "Missing grammarName"
+fi
+
+if [[ "$startRuleName" == "" ]]; then
+   usage "Missing startRuleName"
+fi
+
+if [[ ${#inputFiles[@]} == 0 ]]; then
+   usage "Missing inputFile(s)"
+fi
+
+##########################################################################################
+
+# complete testRigArgs
+# declare and build up javaArgs
+
+declare -a javaArgs
+
+# set default encoding if required, add to args
+if [[ "$encoding" = "" ]]; then
+   encoding="UTF-8"
+fi
+testRigArgs+=("-encoding")
+testRigArgs+=("$encoding")
+javaArgs+=("-Dencoding=${encoding}")
+
+# add ps option if required
+if [[ "$psFile" != "" ]]; then
+   testRigArgs+=("-ps")
+   testRigArgs+=("$psFile")
+fi
+
+# add the input file(s)
+for f in "${inputFiles[@]}" ; do
+   if [[ -f "$f" ]]; then
+      testRigArgs+=("$f")
+   else
+      errorExit "No such source file: '$f'"
+   fi
+done
+
+# reduce options
+javaArgs+=("-DreduceTree=${doReduce}")
+javaArgs+=("-DreduceAllChildren=${doFullReduce}")
+
+
+##########################################################################################
+
+# add any passed path to CLASSPATH
+if [ "$classPath" != "" ]; then
+   if [[ ( ( "$classPath" == *.jar )
+           && ( -f "$classPath" )
+         )
+      || ( -d "classPath" ) ]];
+   then
+	   addToClassPath "$classPath"
+	else
+	   errorExit "No such jar or directory: '$classPath'"
+	fi
+fi
+
+##########################################################################################
+
+java "${javaArgs[@]}" org.antlr.v4.gui.TestRig $grammarName $startRuleName "${testRigArgs[@]}"

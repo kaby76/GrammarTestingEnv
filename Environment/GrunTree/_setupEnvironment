@@ -1,0 +1,12 @@
+# This prints out the commands to setup the environment
+# By starting the name with an underscore this will not normally execute in bash,
+# which prevents it polluting the PATH. The file should be source'd and the output
+# executed, e.g. eval `source _setupEnvironment`
+
+scriptPath=$(realpath "${BASH_SOURCE[0]}")
+scriptDir=$(dirname "$scriptPath")
+
+echo echo "\"Environment setup for GrunTree\"" "; "
+
+echo export BG_GRUNTREE_GRAMMAR=\"$scriptDir/GrunTree.g4\" "; "
+echo echo "\" • BG_GRUNTREE_GRAMMAR set to GrunTree.g4 file path\"" "; "

@@ -1,0 +1,232 @@
+#!/bin/bash
+
+# Source common functions
+
+if [[ ( "$BG_BASHLIBRARY" == "" )
+   || ( ! -f "$BG_BASHLIBRARY" )
+   ]];
+then
+   echo "This script requires environment var BG_BASHLIBRARY" 1>&2
+   echo "to contain the path of the “common.bash” library." 1>&2
+   echo "Maybe the environment is not set up?" 1>&2
+   exit -1
+fi
+
+source "$BG_BASHLIBRARY"
+
+_usageDescription() # picked up by usage()
+{
+   cat <<USAGE
+Usage: BuildParser sourceDirectory modificationSet [options]
+
+Where:
+   sourceDirectory
+      Path to folder of .md files containing Standard source
+   modificationSet
+      Name of one of the ModificationSets, e.g. VerifyOnly, Standard
+
+Options:
+   -jar, --jar-path
+      Path follows option separated by space or an equals sign (e.g. -jar path or -jar=path)
+      Path used to determine:
+        Output file:
+         - If jarPath ends in <name>.jar that is used as the output file name;
+         - Otherwise <modificastionSet>Parser.jar is used as the output file name.
+        Output directory:
+         - If the directory part of jarPath is an existing directory
+           it is used as the output directory name;
+         - Otherwise if the directory part’s parent directory exists then missing
+           directory is created and used as the output directory;
+         - Otherwise jarPath is invalid
+      If the argument is omitted a jar is not built.
+   -wd, --working-directory
+      Path follows option separated by space or an equals sign (e.g. -wd path or -wd=path)
+      Directory to store intermediate generated files in: generated Antlr grammar, 
+      Java source code, Java .class files, etc.
+   -h, --help, -?
+      As only argument displays this help
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+USAGE
+}
+
+# parse command line
+
+argSourceDirectory=
+argModificationSet=
+optJarPath=
+optWorkingDirectory=
+
+requireArgument=
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            setVerbose
+            ;;
+         -q|--quiet)
+            setQuiet
+            ;;
+         -wd|--working-directory)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -wd=*|--working-didirectoryr=*)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               optWorkingDirectory="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -jar|--jar-path)
+            if [[ "$optJarPath" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -jar=*|--jar-path=*)
+            if [[ "$optJarPath" == "" ]]; then
+               optJarPath="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$argSourceDirectory" == "" ]]; then
+               argSourceDirectory="$i"
+            elif [[ "$argModificationSet" == "" ]]; then
+               argModificationSet="$i"
+            elif [[ "$i" != "" ]]; then
+               usage "Unexpected argument ‘$i’"
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            -wd|--working-directory)
+               optWorkingDirectory="$i"
+               requireArgument=
+               ;;
+            -jar|--jar-path)
+               optJarPath="$i"
+               requireArgument=
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi      
+   fi
+done
+
+# check last command line option isn't missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+
+# validate $argSourceDirectory and set $sourceDirectory
+
+validateDirectoryPath sourceDirectory "$argSourceDirectory" "Source directory \"$argSourceDirectory\" does not exist" -1
+
+debugEcho "sourceDirectory = $sourceDirectory"
+
+# validate $argModificationSet and set $modificationsDirectory
+
+if [[ ("${argModificationSet}" != "") && ( "${argModificationSet}" == */* ) ]]; then # passed a path
+   if [[ -f "${argModificationSet}/_Modifications_Order.txt" ]]; then
+      modificationsDirectory="${argModificationSet}"
+      setName=$(basename "$modificationsDirectory")
+   else
+      errorExit "No such modification set: “${argModificationSet}”"
+   fi
+else
+   setName=${argModificationSet:-Base}
+   validateDirectoryPath modificationsDirectory "${BG_MODIFICATIONSETS}/${setName}" "Modification set \"$argModificationSet\" does not exist" -1
+fi
+
+# handle $optJarPath, if present validate and set $jarOutputFile to file path,
+# otherwise set $jarOutputFile to empty
+
+debugEcho "modificationsDirectory = $modificationsDirectory"
+
+if [[ "$optJarPath" != "" ]]; then
+   validateJarPath jarOutputFile "$optJarPath" "${setName}Parser" "JAR output path \"$optJarPath\" invalid" -1
+else
+   jarOutputFile="" # do not generate a JAR
+fi
+   
+debugEcho "jarOutputFile = $jarOutputFile"
+
+# setup the working directory
+
+validateOrCreateWorkingDirectory "$optWorkingDirectory" "BuildParser" "workingDirectory" "doCleanup"
+
+debugEcho "workingDirectory = $workingDirectory"
+debugEcho "doCleanup = $doCleanup"
+
+# At this point we have:
+#   sourceDirectory        – directory of source (.md) files
+#   setName                – name of modification set
+#   modificationsDirectory – directory of modification files
+#   jarOutputFile          - file path to store JAR in, or empty for no JAR
+#   workingDirectory       - path of directory to store intermediate products in
+#   doCleanup              - if true remove workingDirectory
+
+exitStatus=0
+   
+if BuildGrammar "${workingDirectory}/grammar" CSharp "${sourceDirectory}" -ms "${modificationsDirectory}" >"${workingDirectory}/BuildGrammar_$$.txt"; then
+   verboseEcho BuildGrammar OK
+   if (cd "${workingDirectory}/grammar" && antlr -encoding utf-8 -o ../java CSharpLexer.g4 CSharpParser.g4); then
+      verboseEcho antlr OK
+      if (cd "${workingDirectory}" && javac -d class -encoding utf-8 java/*.java); then
+         verboseEcho javac OK
+         if [[ "$jarOutputFile" != "" ]]; then
+            if (cd "${workingDirectory}/class" && jar cf "$jarOutputFile" *.class); then
+               verboseEcho jar OK
+            else
+               exitStatus=$?
+               errorMsg="jar FAILED"
+            fi
+         fi
+      else
+         exitStatus=$?
+         errorMsg="javac FAILED"
+      fi
+   else
+      exitStatus=$?
+      errorMsg="antlr FAILED"
+   fi
+else
+   exitStatus=$?
+   errorMsg="BuildGrammar FAILED"
+fi
+
+if [[ "$doCleanup" = true ]]; then
+   rm -rf ${workingDirectory}
+fi
+
+if [[ "$errorMsg" != "" ]]; then
+   errorExit "$errorMsg" $exitStatus
+fi
+
+exit ${exitStatus}
+   

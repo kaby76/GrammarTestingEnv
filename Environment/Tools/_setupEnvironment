@@ -1,0 +1,59 @@
+# This prints out the commands to setup the environment
+# By starting the name with an underscore this will not normally execute in bash,
+# which prevents it polluting the PATH. The file should be source'd and the output
+# executed, e.g. eval `source _setupEnvironment`
+
+scriptPath=$(realpath "${BASH_SOURCE[0]}")
+scriptDir=$(dirname "$scriptPath")
+
+addToPath()
+{
+   local pathVar
+   local rawElem
+   local newElem
+   case $# in
+      1)
+         pathVar="PATH"
+         rawElem=$1
+         ;;
+      2)
+         pathVar=$2
+         rawElem=$1
+         ;;
+      *)
+         echo echo "\"Usage: addToPath path [<pathvar>]\"" "; "
+         return
+   esac
+   if [ "$rawElem" == "." ]; then
+      newElem="."
+   else
+      newElem=`realpath "$rawElem"`
+   fi
+
+   if [[ ":${!pathVar}:" != *":$newElem:"* ]]; then
+      echo $pathVar="\"$newElem:\$$pathVar\"" "; "
+   fi
+}
+
+# The compiled versions of BuildGrammar & TextModify are NOT included in the git archive,
+# just their source. They must be built and installed in Environment/Tools
+if [[ (! -f "${scriptDir}/bin/BuildGrammar")
+   || (! -f "${scriptDir}/bin/TextModify")
+   ]] ; then
+   echo echo "\"ERROR: BuildGrammar and/or TextModify need to be built and installed in Environment/Tools/bin\"" "1>&2" "; "
+   echo echo "\"ERROR: and then script re-run. See Grammar Testing/ReadMe.md for details.\"" "1>&2" "; "   
+   echo "(exit -1)" # force error status
+else
+
+   echo echo "\"Environment setup for Tools\"" "; "
+
+   addToPath "$scriptDir/bin" "PATH"
+   
+   echo echo "\" • Tool (BuildGrammar, BuildParser et al) commands added to PATH\"" "; "
+   
+   bashLibrary="$scriptDir/lib/common.bash"
+   if [[ -f "$bashLibrary" ]]; then
+      echo export BG_BASHLIBRARY=\"$bashLibrary\" "; "
+      echo echo "\" • BG_BASHLIBRARY set to common.bash\"" "; "
+   fi
+fi

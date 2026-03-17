@@ -1,0 +1,195 @@
+#!/bin/bash
+
+# Source common functions
+source "$BG_BASHLIBRARY"
+
+_usageDescription() # picked up by usage()
+{
+   cat <<USAGE
+Usage: BuildSimpleParser sourcePath jarPath [options]
+
+Where:
+   sourcePath
+      Path of .g4 file containing grammar
+   jarPath
+      Used to determine:
+        Output file:
+         - If jarPath ends in <name>.jar that is used as the output file name;
+         - Otherwise <source filename sans .g4>Parser.jar is used as the output
+           file name.
+        Output directory:
+         - If the directory part of jarPath is an existing directory
+           it is used as the output directory name;
+         - Otherwise if the directory part’s parent directory exists then missing
+           directory is created and used as the output directory;
+         - Otherwise jarPath is invalid
+         
+Options:
+   -wd, --working-directory
+      Directory to store intermediate generated files in: Java source code,
+      Java .class files, etc. Directory path follows option separated by
+      space or an equals sign (e.g. -wd path or -wd=path)
+   -h, --help, -?
+      As only argument displays this help
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+USAGE
+}
+
+validateGrammarFilePath() # destVarName grammarPath [optExitCode]
+{
+   # name the parameters
+   local destVarName="$1"
+   local grammarPath="$2"
+   local optExitCode="$3"
+   
+   if [[ "$grammarPath" != *.g4 ]]; then
+      errorEcho "\"$grammarPath\" must be a .g4 file"
+      if [ "$optExitCode" != "" ]; then
+         exit $optExitCode
+      fi
+   else
+      validateFilePath "$destVarName" "$grammarPath" "$optExitCode"
+   fi
+}
+
+# parse the args
+
+argSourcePath=
+argJarPath=
+optWorkingDirectory=
+
+requireArgument=
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            setVerbose
+            ;;
+         -q|--quiet)
+            setQuiet
+            ;;
+         -wd|--working-directory)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -wd=*|--working-directory=*)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               optWorkingDirectory="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$argSourcePath" == "" ]]; then
+               argSourcePath="$i"
+            elif [[ "$argJarPath" == "" ]]; then
+               argJarPath="$i"
+            elif [[ "$i" != "" ]]; then
+               usage "Unexpected argument ‘$i’"
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            -wd|--working-directory)
+               optWorkingDirectory="$i"
+               requireArgument=""
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi      
+   fi
+done
+
+# check last command line option isn't missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+if [[ "$argSourcePath" == "" ]]; then
+   usage "Missing sourceDirectory"
+elif [[ "$argJarPath" == "" ]]; then
+   usage "Missing jarPath"
+fi
+
+# validate $argSourcePath and set $sourcePath
+
+validateGrammarFilePath sourcePath "$argSourcePath" -1
+
+debugEcho "argSourcePath = $argSourcePath"
+debugEcho "sourcePath = $sourcePath"
+
+# validate $argJarPath and set $jarOutputFile to file path,
+
+sourceFile=$(basename "$sourcePath")
+jarDefaultName=${sourceFile/.g4/}Parser
+
+validateJarPath jarOutputFile "$argJarPath" "${jarDefaultName}" "JAR directory path \"$argJarPath\" invalid" -1
+   
+debugEcho "jarOutputFile = $jarOutputFile"
+
+# setup the working directory
+
+validateOrCreateWorkingDirectory "$optWorkingDirectory" "BuildSimpleParser" "workingDirectory" "doCleanup"
+
+debugEcho "workingDirectory = $workingDirectory"
+debugEcho "doCleanup = $doCleanup"
+
+# At this point we have:
+#   sourcePath        – path of source .g4
+#   jarOutputFile     - file path to store JAR in, or empty for no JAR
+#   workingDirectory  - path of directory to store intermediate products in
+#   doCleanup         - if true remove workingDirectory
+
+exitStatus=0
+errorMsg=""
+   
+if (cd "${workingDirectory}" && antlr -encoding utf-8 -o java "$sourcePath"); then
+   verboseEcho antlr OK
+   if (cd "${workingDirectory}" && javac -d class -encoding utf-8 java/*.java); then
+      verboseEcho javac OK
+      if (cd "${workingDirectory}/class" && jar cf "$jarOutputFile" *.class); then
+         verboseEcho jar OK
+      else
+         exitStatus=$?
+         errorMsg="jar FAILED"
+      fi
+   else
+      exitStatus=$?
+      errorMsg="javac FAILED"
+   fi
+else
+   exitStatus=$?
+   errorMsg="antlr FAILED"
+fi
+
+if [[ "$doCleanup" = true ]]; then
+   rm -rf ${workingDirectory}
+fi
+
+if [[ "$errorMsg" != "" ]]; then
+   errorExit $errorMsg $exitStatus
+fi
+
+exit $exitStatus
+   

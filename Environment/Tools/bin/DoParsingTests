@@ -1,0 +1,445 @@
+#!/bin/bash
+
+# Do all tests, must pass in Standard source directory
+
+# Source common functions
+if [[ ( "$BG_BASHLIBRARY" == "" )
+   || ( ! -f "$BG_BASHLIBRARY" )
+   ]];
+then
+   echo "This script requires environment var BG_BASHLIBRARY" 1>&2
+   echo "to contain the path of the “common.bash” library." 1>&2
+   echo "Maybe the environment is not set up?" 1>&2
+   exit -1
+fi
+
+source "$BG_BASHLIBRARY"
+
+# This is picked up by usage() defined in common
+# It should send text to stdout
+#
+# Note: While it is defined after usage() it has been seen by bash
+#       before usage() is called so bash’s dynamic scoping finds it
+
+_usageDescription ()
+{
+   cat <<USAGE
+Usage: DoParsingTests sourceDirectory [options]
+
+Where:
+   sourceDirectory
+      The directory of the Standard source (.md) files
+      from which to extract the grammar.
+
+Options:
+   -wd, --working-directory
+      Directory to store intermediate generated files in: Java source code,
+      Java .class files, etc. Directory path follows option separated by
+      space or an equals sign (e.g. -wd path or -wd=path)
+   -pd, --parsing-directory
+      Directory containing parsing tests – for requirements see documentation.
+      If omitted the working directory and directory containing this command
+      will be searched.
+   -d, --demo-parsing
+      Perform demo parsing tests
+   -h, -?, --help
+      Displays this help and exits
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+USAGE
+}
+
+# Build a parser for each modification set, excluding VerifyOnly,
+# storing them in parserDirectory. Exit on error.
+
+buildParsers() # parserDirectory sourceDirectory buildDirectory samplesDir
+{
+   local parserDirectory="$1"
+   local sourceDirectory="$2"
+   local buildDirectory="$3"
+   local samplesDirectory="$4"
+   
+   mkdirOrExit "$parserDirectory"
+   
+   # Modification sets are folders in samplesDir/ModificationSets and $BG_MODIFICATIONSETS
+   # that have a _Modifications_Order.txt file in them. Using find to locate them adapts
+   # to changing sets
+   
+   local setPath
+   local doneSets=";VerifyOnly;" # skip VerifyOnly by setting as the initial value of doneSets
+   
+   quietEcho "Building sample parsers..."
+   
+   local tempFile="${buildDirectory}/setPaths_$$.txt"
+   
+   touch "$tempFile"
+   
+   if [[ -d "${samplesDir}/ModificationSets" ]]; then
+      find "${samplesDir}/ModificationSets" -maxdepth 2 -mindepth 2 -type f -name _Modifications_Order.txt -exec dirname {} \; >>"$tempFile"
+   fi
+   
+   find "${BG_MODIFICATIONSETS}" -maxdepth 2 -mindepth 2 -type f -name _Modifications_Order.txt -exec dirname {} \; >>"$tempFile"
+   
+   while read setPath ; do
+   
+      local setName=$(basename "$setPath")
+      
+      if [[ "$doneSets" == *";${setName};"* ]]; then
+          continue # skip doneSets set
+      else
+         doneSets="${doneSets}${setName};"
+      fi
+      
+      infoEcho "Building parser for set \"$setName\""
+   
+      # build silently unless verbose
+      if ! isVerbose ; then
+         # yes this if looks weird, why not negate the condition?
+         # well doing that loses $? (sets it to zero) and it can't be passed to errorExit…
+         if BuildParser "$sourceDirectory" "$setPath" -jar "$parserDirectory" -wd "${buildDirectory}/${setName}" 1>/dev/null 2>&1 ; then
+            continue
+         else
+            errorExit "Internal error, failed to build parser \"$setName\", contact developer" $?
+         fi
+      else
+         if BuildParser "$sourceDirectory" "$setPath" -jar "$parserDirectory" -wd "${buildDirectory}/${setName}" ; then
+            continue
+         else
+            errorExit "Internal error, failed to build parser \"$setName\", contact developer" $?
+         fi
+      fi
+            
+   done <"$tempFile"
+
+}
+
+testAllSamples() # samplesDirectory parserDirectory workingDirectory
+{
+   local samplesDirectory="$1"
+   local parserDirectory="$2"
+   local workingDirectory="$3"
+   
+   validateDirectoryPath "samplesDirectory" "$samplesDirectory" "Samples directory \"$samplesDirectory\" not found" -1
+   validateDirectoryPath "parserDirectory" "$parserDirectory" "Parsers directory \"$parserDirectory\" not found" -1
+   validateOrCreateDirectoryPath "workingDirectory" "$workingDirectory" "Invalid working directory \"$workingDirectory\"" -1
+   
+   debugEcho "samplesDirectory = $samplesDirectory"
+   debugEcho "parserDirectory = $parserDirectory"
+   debugEcho "workingDirectory = $workingDirectory"
+   
+   local failCount=0
+   local passCount=0
+   local skipCount=0
+   
+   # Fake nested function (it is not really nested)
+   # Bash scoping allows this to see testAllSamples()
+   # locals (which arn't really) just like it was
+   # nested (but it's not really)
+   
+   # This function tracks folders which do not contain
+   # any samples within them (at any depth) and so are
+   # reported as skipped, while avoiding reporting its
+   # children are skipped.
+   #
+   # For example: given the folders A, A/B & A/C then:
+   #
+   # • If A is recognised as a sample folder it gets
+   #   a pass/fail and B & C are ignored (but may be
+   #   used by the sample of course)
+   # • Otherwise:
+   #   • If B & C are nor recognised as samples then
+   #     A is reported as skipped
+   #   • If one of B & C is a sample that one gets
+   #     a pass/fail, the other is reported as
+   #     skipped and there is no report for A
+   #   • If both B & C are samples they both get
+   #     pass/fails and there is no report for A
+   #
+   # This tracking is not reported if quiet
+   
+   # Precondition: CWD must be head of directory tree to walk
+   # Parameter: Folder for temporary files, will create a directory tree under this
+   walkTree() # workingDirectory
+   {
+      local workingDirectory="$1"
+         
+      # These four variables are part of skip tracking
+      # Used to track changes across the whole folder
+   
+      local entryPassCount=$passCount  # save
+      local entryFailCount=$failCount  # save
+      local entrySkipCount=$skipCount  # save
+      local skipCandidates             # array of candidate folders to report
+      declare -a skipCandidates
+         
+      local dirName # make loop var local
+      for dirName in */ ; do 
+      
+         dirName="${dirName:0:${#dirName}-1}"                  # drop trailing /
+         
+         if [[ "$dirName" == "ModificationSets" ]]; then continue; fi # skip ModificationSets directories
+         
+         local fullPath="${PWD}/${dirName}"                    # full path of dirName
+         local sampleName="${fullPath#${samplesDirectory}/}"   # dirName path relative to samples directory
+
+         # create a subdirectory of workingDirectory for this sample
+         local sampleWorkingDirectory
+         validateOrCreateDirectoryPath "sampleWorkingDirectory" "${workingDirectory}/${dirName}" "Invalid working directory \"$workingDirectory\"" -1
+
+         # if there is a _Disable_Sample.txt just ignore the directory
+         if [[ -f "${dirName}/_Disable_Sample.txt" ]]; then
+            verboseEcho "================================================================================"
+            verboseEcho "Disabled: $sampleName"
+         # if there is a testSample.sh script use it
+         elif [[ -x "${dirName}/testSample.sh" ]]; then
+            infoEcho "================================================================================"
+            infoEcho "Sample: $sampleName"
+ 
+            if "${dirName}/testSample.sh" "$parserDirectory" "$sampleWorkingDirectory" "$sampleName" ; then
+               infoEcho "*** Passed"
+               ((passCount++))
+            else
+               infoOrQuietMessage "*** Failed" "*** Failed: $sampleName ***"
+               quietEcho "================================================================================"
+               ((failCount++))
+            fi
+         # otherwise if contents matches that of a standard sample test it directly
+         elif local rootName && isStandardSample "rootName" "$dirName"; then
+            infoEcho "================================================================================"
+            infoEcho "Sample: $sampleName"
+
+            if testStandardSample "$dirName" "$rootName" "$parserDirectory" "$sampleWorkingDirectory" "$sampleName" ; then
+               infoEcho "*** Passed"
+               ((passCount++))
+            else
+               infoOrQuietMessage "*** Failed" "*** Failed: $sampleName ***"
+               quietEcho "================================================================================"
+               ((failCount++))
+            fi
+         # not a sample, recurse to look for nested samples within
+         else
+            # skip tracking over subtree
+            local preRecursePassCount=$passCount
+            local preRecurseFailCount=$failCount
+            local preRecurseSkipCount=$skipCount
+            
+            pushd "${dirName}" 1>/dev/null
+            {
+               walkTree "$sampleWorkingDirectory"
+            }
+            popd 1>/dev/null
+            
+            # if nothing changed over the subtree this is a candidate to report as skipped
+            if [[ ($preRecursePassCount == $passCount) && ($preRecurseFailCount == $failCount) && ($preRecurseSkipCount == $skipCount) ]]; then
+               skipCandidates+=("$sampleName")
+            fi
+         fi
+         debugEcho "*** Passed ${passCount}. Failed ${failCount}. Skipped ${skipCount}"
+      done
+      
+      isQuiet && return # return without reporting skip if quiet
+      
+      if [[ ${#skipCandidates[@]} != "0" ]]; then
+         if [[ ($entryPassCount != $passCount) || ($entryFailCount != $failCount) || ($entrySkipCount != $skipCount) ]]; then
+            # something happened, report skips
+            local name
+            for name in "${skipCandidates[@]}" ; do
+               infoEcho "================================================================================"
+               infoEcho "Sample: $name"
+               infoOrQuietMessage "*** Skipping, not recognised as a sample" "*** Skipping: $name, not recognised as a sample ***"
+               quietEcho "================================================================================"
+               ((skipCount++))
+            done
+         fi
+      fi
+   }
+   
+   quietEcho "Starting sample parsing tests..."
+   quietEcho "================================================================================"
+   
+   # As this is going on in a function we push/popd the directory and set/restore the
+   # nullglob option. To make the structure clear the for loop is indented in purely
+   # cosmetic braces (they do nothing but provide a visual clue here)
+   
+   local restoreNullGlob=$(shopt -p nullglob)   # save the current nullglob setting
+   shopt -s nullglob                            # set nullglob
+   pushd "$samplesDirectory" 1>/dev/null        # pushd silently and...
+   {
+      walkTree "$workingDirectory"
+   }
+   popd 1>/dev/null                             # popd silently
+   eval "$restoreNullGlob"                      # restore nullglob setting
+   
+    
+   if [[ $(( failCount + passCount )) == 0 ]]; then
+      errorEcho "*** Failed: No samples found ***"
+      return -1
+   fi
+   
+   infoEcho "================================================================================"
+   infoOrQuietMessage "*** Passed ${passCount}. Failed ${failCount}. Skipped ${skipCount} ***" "*** Passed ${passCount}. Failed ${failCount}. ***"
+   infoOrQuietMessage "================================================================================"
+   
+   # return the number of failures, capped to 254
+   if [[ $failCount != 0 ]]; then
+      if (( $failCount > 254 )); then # return is limited to unsigned byte so avoid wraparound
+         return 254                   # limit to 254 as we use -1/255 for general errors
+      else
+         return $failCount
+      fi
+   else
+      return 0
+   fi   
+}
+
+###################################################################################################################
+
+ScriptPath=$(realpath "${BASH_SOURCE[0]}")
+ScriptDir=$(dirname "$ScriptPath")
+ScriptName=$(basename "$ScriptPath")
+
+sourceDirectory=
+optWorkingDirectory=
+optParsingPath=
+doDemo=false
+
+requireArgument=
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            setVerbose
+            ;;
+         -q|--quiet)
+            setQuiet
+            ;;
+         -d|--demo-parsing)
+            doDemo=true
+            ;;
+         -wd|--working-directory)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -wd=*|--working-directory=*)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               optWorkingDirectory="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -pd|--parsing-directory)
+            if [[ "$optParsingPath" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -pd=*|--parsing-directory=*)
+            if [[ "$optParsingPath" == "" ]]; then
+               validateDirectoryPath optParsingPath "${i#*=}" "Invalid directory: \"$i\"" -1
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$sourceDirectory" == "" ]]; then
+               validateDirectoryPath sourceDirectory "$i" "Invalid source directory \"$i\"" -1
+            elif [[ "$i" != "" ]]; then
+               usage "Unexpected argument ‘$i’"
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            -wd|--working-directory)
+               optWorkingDirectory="$i"
+               requireArgument=""
+               ;;
+            -pd|--parsing-directory)
+               validateDirectoryPath optParsingPath "${i}" "Invalid directory: ${requireArgument} \"$i\"" -1
+               requireArgument=""
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi      
+   fi
+done
+
+# check last command line option isn't missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+if [[ "$sourceDirectory" == "" ]]; then
+   usage "Missing sourceDirectory"
+fi
+
+debugEcho "sourceDirectory = $sourceDirectory"
+debugEcho "optWorkingDirectory = $optWorkingDirectory"
+debugEcho "optParsingPath = $optParsingPath"
+
+# locate the samples directory
+
+samplesDir=
+if [[ "$doDemo" == true ]]; then
+   searchForDirectory samplesDir "" Demo "$optParsingPath" "$BG_LIB_PARSINGTESTS" "$ScriptDir" ""
+else
+   searchForDirectory samplesDir "" Samples "$optParsingPath" "" "$ScriptDir" ""
+fi
+
+# setup the working directory
+
+validateOrCreateWorkingDirectory "$optWorkingDirectory" "$ScriptName" "workingDirectory" "doCleanup"
+
+debugEcho "workingDirectory = $workingDirectory"
+debugEcho "doCleanup = $doCleanup"
+
+# build all the C# parsers
+
+# parserDirectory="${workingDirectory}/Parsers"
+validateOrCreateDirectoryPath "parserDirectory" "${workingDirectory}/Parsers" "Internal error, could not create Parsers WD" -1
+
+# dir for build files
+validateOrCreateDirectoryPath "buildDirectory" "${workingDirectory}/ParserBuild" "Internal error, could not create Parsers WD" -1
+
+buildParsers "$parserDirectory" "$sourceDirectory" "$buildDirectory" "$samplesDir"
+
+# build the GrunTree parser silently, adding it to parserDirectory
+
+infoEcho "Building GrunTree"
+BuildSimpleParser "${BG_GRUNTREE_GRAMMAR}" "$parserDirectory" -wd "${buildDirectory}/GrunTree" 1>/dev/null 2>&1
+exitStatus=$?
+if [[ ${exitStatus} != 0 ]] ; then
+   errorExit "Error, failed to build GrunTree" ${exitStatus}
+fi
+
+# now run the samples or demos
+
+testAllSamples "${samplesDir}" "$parserDirectory" "${workingDirectory}/$(basename "${samplesDir}")"
+exitStatus=$?
+
+# cleanup
+if [[ $doCleanup == true ]]; then
+   rm -rf $workingDirectory
+fi
+
+exit $exitStatus

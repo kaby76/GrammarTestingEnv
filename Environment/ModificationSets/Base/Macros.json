@@ -1,0 +1,84 @@
+{
+  /* This is a BuildGrammar macro file.
+   *
+   * The file is a collection of name-value pairs:
+   *    name  - the macro name, must conform to the RE: [A-Za-z_][A-Za-z0-9_]* 
+   *    value - an array of strings, the string at index N ≥ 0 is the expansion
+   *            text for a macro call with N arguments. Within the text «» is
+   *            replace by the text of the first arg, and «M» is replace by the
+   *            text of the Mth arg.
+   *
+   * Macro expansion is simply text replacement, macros are located using the
+   * above RE for the name and the «» argument brackets which must be present
+   * including when no arguments are being passed.
+   *
+   */
+   
+  // Lookahead without consuming input
+  "LookAheadIs":
+  [ "",					               // 0 arguments, undefined
+    "{ lookAheadIs(1, «») }?",		// 1 argument, check next
+    "{ lookAheadIs(«1», «2») }?"	   // 2 args, check nth
+  ],
+  "LookAheadIsNot":
+  [ "",					               // 0 arguments, undefined
+    "{ lookAheadIsNot(1, «») }?",	// 1 argument, check next
+    "{ lookAheadIsNot(«1», «2») }?"	// 2 args, check nth
+  ],
+  // Interpolated strings are recognised as a collection of fragments by the grammar.
+  // Each fragment, being just part of a string, is not lexically a string itself.
+  // This makes parsing the output of `grun -tree`, which uses whitespace to delimit
+  // tokens, difficult as fragments don’t have defined start/end markers and may
+  // contain any character including whitespace.
+  // The wrapToken() method wraps a fragment in tortoise brackets, providing the
+  // start/end markers, and so enabling the parsing of `grun -tree` output.
+  "WrapToken":
+  [ "{ wrapToken(); }"
+  ],
+  // Check top of mode stack
+  "PeekModeIs":
+  [ "",
+    "{ peekModeIs(«») }?"
+  ],
+  // The following macro invokes the tree reducer, only use on the top-level rule
+  "ReduceTree":
+  [ "{reduceTree(_localctx);}"
+  ],
+  // The following macros wrap all the current children of the current context in
+  // a child context matching the name of the macro. The purpose of these macros
+  // is to rewrite the parse tree as is the MLR inlining had not occured, and thus
+  // restore the tree to what the original grammar would have produced
+  "AsPrimaryExpression":
+  [ "{asPrimaryExpression(_localctx);}"
+  ],
+  "AsInvocationExpression":
+  [ "{asInvocationExpression(_localctx);}"
+  ],
+  "AsElementAccess":
+  [ "{asElementAccess(_localctx);}"
+  ],
+  "AsMemberAccess":
+  [ "{asMemberAccess(_localctx);}"
+  ],
+  "AsNullConditionalMemberAccess":
+  [ "{asNullConditionalMemberAccess(_localctx);}"
+  ],
+  "AsNullConditionalElementAccess":
+  [ "{asNullConditionalElementAccess(_localctx);}"
+  ],
+  "AsPostDecrementExpression":
+  [ "{asPostDecrementExpression(_localctx);}"
+  ],
+  "AsPostIncrementExpression":
+  [ "{asPostIncrementExpression(_localctx);}"
+  ],
+  "AsNullForgivingExpression":
+  [ "{asNullForgivingExpression(_localctx);}"
+  ],
+  "AsPointerMemberAccess":
+  [ "{asPointerMemberAccess(_localctx);}"
+  ],
+  "ElementAccessSemanticCheck":
+  [ "{ elementAccessSemanticCheck(_localctx); }"
+  ]
+}

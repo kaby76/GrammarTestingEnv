@@ -1,0 +1,14 @@
+# This prints out the commands to setup the environment
+# By starting the name with an underscore this will not normally execute in bash,
+# which prevents it polluting the PATH. The file should be source'd and the output
+# executed, e.g. eval `source _setupEnvironment`
+
+scriptPath=$(realpath "${BASH_SOURCE[0]}")
+scriptDir=$(dirname "$scriptPath")
+
+echo echo "\"Environment setup for library Tests\"" "; "
+
+echo export BG_LIB_TESTS=\"${scriptDir}\" "; "
+echo echo "\" • BG_LIB_TESTS set to library Tests directory path\"" "; "
+echo export BG_LIB_PARSINGTESTS=\"${scriptDir}/Parsing\" "; "
+echo echo "\" • BG_LIB_PARSINGTESTS set to library Tests/Parsing directory path\"" "; "

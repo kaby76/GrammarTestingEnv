@@ -1,0 +1,296 @@
+#!/bin/bash
+
+# Source common functions
+if [[ ( "$BG_BASHLIBRARY" == "" )
+   || ( ! -f "$BG_BASHLIBRARY" )
+   ]];
+then
+   echo "This script requires environment var BG_BASHLIBRARY" 1>&2
+   echo "to contain the path of the “common.bash” library." 1>&2
+   echo "Maybe the environment is not set up?" 1>&2
+   exit -1
+fi
+
+source "$BG_BASHLIBRARY"
+
+TargetItems=("Environment" "SetupAndTest")
+TargetExclusions=("ReadMe.md" "Demo" "*.jar" "BuildGrammar" "TextModify" ".DS_Store" ".gitignore")
+TargetDirectory="Grammar Testing"
+TargetTarball="GrammarTestingEnv.tar"
+
+_usageDescription() # picked up by usage()
+{
+   cat <<USAGE
+Purpose:
+   Create a tarball of the items:
+      ${TargetItems[@]}
+   located within "${TargetDirectory}" to be included as part
+   of the automatic testing in the C# Standard repo.
+
+Usage: CreateTarball [tarPath [sourceDir]] [options]
+
+Where:
+   tarPath
+      Used to determine:
+        Output file:
+         - If tarPath ends in <name>.<ext> where <ext> is one of:
+              .tar .gz .tgz .taz .bz2 .tz2 .tbz2 .tbz .lzma .tlz .xz
+           then that is used as the output file name;
+         - Otherwise “${TargetTarball}” is used as the output file name.
+        Output directory:
+         - If the directory part of tarPath is an existing directory
+           it is used as the output directory name;
+         - Otherwise if the directory part’s parent directory exists the missing
+           directory is created and used as the output directory;
+         - Otherwise tarPath is invalid.
+      If omitted “./${TargetTarball}” is used.
+
+   sourceDir
+      Path to directory containing target items: ${TargetItems[@]}
+      If omitted and the CWD contains the target items it is used;
+      otherwise a search for “${TargetDirectory}” will be undertaken.
+
+Options:
+   -h, --help, -?
+      As only argument displays this help
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+USAGE
+}
+
+# Validate tarPath.
+# Directory part of the path is handled by validateOrCreateDirectoryPath()
+# If file part is missing uses defaultName.tar
+# errorMsg & optExist code handled as above
+
+validateTarPath() # destVarName tarPath defaultName errorMsg [optExitCode]
+{
+   # check destVarName is OK
+   __checkPassByName "$1"
+
+   # name the parameters
+   local _destVarName="$1"
+   local _tarPath="$2"
+   local _defaultName="$3"
+   local _errorMsg="$4"
+   local _optExitCode="$5"
+
+   local _tarFile
+   local _tarDir
+
+   # split tarPath into file & dir parts, constructing file if not included
+   if [[ ( "$_tarPath" = *.tar ) || ( "$_tarPath" = *.gz ) || ( "$_tarPath" = *.tgz ) || ( "$_tarPath" = *.taz ) || ( "$_tarPath" = *.bz2 ) || ( "$_tarPath" = *.tz2 ) || ( "$_tarPath" = *.tbz2 ) || ( "$_tarPath" = *.tbz ) || ( "$_tarPath" = *.lzma ) || ( "$_tarPath" = *.tlz ) || ( "$_tarPath" = *.xz ) ]]; then
+      _tarFile=$(basename "$_tarPath")
+      _tarDir=$(dirname "$_tarPath")
+   else
+      _tarFile="${_defaultName}"
+      _tarDir="${_tarPath:-.}"
+   fi
+
+   # now check tarDir
+   # note: to avoid risk of name clashes use a return variable starting with double underscores
+   local __tarDir
+   validateOrCreateDirectoryPath __tarDir "$_tarDir" "$_errorMsg" "$_optExitCode"
+
+   eval $_destVarName="\"${__tarDir}/${_tarFile}\""
+}
+
+# Validate if director contains all the items in TargetItems
+# Return true/false
+
+validateTargetDir() # destVarName sourceDir
+{
+   # check destVarName is OK
+   __checkPassByName "$1"
+
+   # name the parameters
+   local _destVarName="$1"
+   local _argSourceDir="$2"
+
+   local _retval=true
+
+   for i in "${TargetItems[@]}"; do
+      if [[ ! -e "${_argSourceDir}/$i" ]]; then
+         _retval=false
+         break
+      fi
+   done
+
+   eval $_destVarName="\"$_retval\""
+}
+
+# Locate valid sourceDir
+# Abort if not found
+
+locateSourceDir() # destVarName sourceDir scriptDir
+{
+   # check destVarName is OK
+   __checkPassByName "$1"
+
+   # name the parameters
+   local _destVarName="$1"
+   local _argSourceDir="$2"
+   local _argScriptDir="$3"
+
+   debugEcho "_destVarName = $_destVarName"
+   debugEcho "_argSourceDir = $_argSourceDir"
+   debugEcho "_argScriptDir = $_argScriptDir"
+
+   local _foundPath=
+   # note: to avoid risk of name clashes use a return variable starting with double underscores
+   local __funcRetVal=
+
+   if [[ "$_argSourceDir" != "" ]]; then
+      if [[ ! -d "$_argSourceDir" ]]; then
+         errorExit "Invalid directory: ${_argSourceDir}"
+      fi
+      validateTargetDir __funcRetVal "$_argSourceDir"
+      if [[ ${__funcRetVal} == false ]]; then
+         errorExit "Directory does not contain the target items: ${_argSourceDir}"
+      else
+         _foundPath="$_argSourceDir"
+      fi
+   elif validateTargetDir __funcRetVal "$PWD" && [[ ${__funcRetVal} == true ]]; then
+      _foundPath="$PWD"
+   elif [[ "$_argScriptDir" != "" ]] &&
+        _scriptAncestor="${_argScriptDir/${TargetDirectory}*/}" &&
+        [[ "${_scriptAncestor}" != "${_argScriptDir}" ]] &&
+        _scriptAncestorChild="${_scriptAncestor}${TargetDirectory}" &&
+        validateTargetDir __funcRetVal "${_scriptAncestorChild}" &&
+        [[ ${__funcRetVal} == true ]];
+   then
+      _foundPath="${_scriptAncestorChild}"
+   elif _cwdAncestor="${PWD/${TargetDirectory}*/}" &&
+        [[ "${_cwdAncestor}" != "${PWD}" ]] &&
+        _cwdAncestorChild="${_cwdAncestor}${TargetDirectory}" &&
+        validateTargetDir __funcRetVal "${_cwdAncestorChild}" &&
+        [[ ${__funcRetVal} == true ]];
+   then
+      _foundPath="${_cwdAncestorChild}"
+   fi
+
+   if [[ "$_foundPath" == "" ]]; then
+      usage "Failed to find directory containing target items" -1
+   fi
+
+   eval $_destVarName="\"$_foundPath\""
+}
+
+###################################################################################################################
+
+ScriptPath=$(realpath "${BASH_SOURCE[0]}")
+ScriptDir=$(dirname "$ScriptPath")
+ScriptName=$(basename "$ScriptPath")
+
+# parse the args
+
+argSourceDir=
+argTarPath=
+
+requireArgument=
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            setVerbose
+            ;;
+         -q|--quiet)
+            setQuiet
+            ;;
+         -dbg)
+            setDebug
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$argTarPath" == "" ]]; then
+               argTarPath="$i"
+            elif [[ "$argSourceDir" == "" ]]; then
+               validateDirectoryPath argSourceDir "$i" "Invalid source directory \"$i\"" -1
+            elif [[ "$i" != "" ]]; then
+               usage "Unexpected argument ‘$i’"
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            *)
+               # no options currently take arguments
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi
+   fi
+done
+
+# check last command line option isn't missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+debugEcho "ScriptPath = $ScriptPath"
+debugEcho "ScriptDir = $ScriptDir"
+debugEcho "ScriptName = $ScriptName"
+
+locateSourceDir sourceDir "$argSourceDir" "$ScriptDir"
+
+debugEcho "argSourceDir = $argSourceDir"
+debugEcho "sourceDir = $sourceDir"
+debugEcho "argTarPath = $argTarPath"
+
+# validate $argTarPath and set $tarOutputFile to file path,
+
+validateTarPath tarOutputFile "$argTarPath" "${TargetTarball}" "TAR directory path \"$argTarPath\" invalid" -1
+
+debugEcho "tarOutputFile = $tarOutputFile"
+
+# At this point we have:
+#   sourceDir         – path of dir containing TargetItems
+#   tarOutputFile     - file path to store JAR in, or empty for no JAR
+
+exitStatus=0
+errorMsg=""
+
+declare -a tarOptions
+
+# auto compress? Yes if any extension other than .tar
+if [[ "${tarOutputFile}" != *.tar ]]; then
+   tarOptions+=("-a")
+fi
+# add output
+tarOptions+=("-f" "${tarOutputFile}")
+# add exclusions
+for x in ${TargetExclusions[@]}; do
+   tarOptions+=("--exclude" "$x")
+done
+# add sources
+tarOptions+=("${TargetItems[@]}")
+
+debugEcho "tarOptions" "${tarOptions[@]}"
+
+if (cd "${sourceDir}" && tar -c "${tarOptions[@]}"); then # f "${tarOutputFile}" "${TargetItems[@]}"
+   verboseEcho tar OK
+else
+   exitStatus=$?
+   errorMsg="tar FAILED"
+fi
+
+if [[ "$errorMsg" != "" ]]; then
+   errorExit $errorMsg $exitStatus
+fi
+
+exit $exitStatus

@@ -1,0 +1,150 @@
+#!/bin/bash
+
+# Do all checks, must pass in Standard source directory
+
+# Source common functions
+if [[ ( "$BG_BASHLIBRARY" == "" )
+   || ( ! -f "$BG_BASHLIBRARY" )
+   ]];
+then
+   echo "This script requires environment var BG_BASHLIBRARY" 1>&2
+   echo "to contain the path of the “common.bash” library." 1>&2
+   echo "Maybe the environment is not set up?" 1>&2
+   exit -1
+fi
+
+source "$BG_BASHLIBRARY"
+
+# This is picked up by usage() defined in common
+_usageDescription ()
+{
+   cat <<USAGE
+Usage: DoGrammarChecks sourceDirectory [options]
+
+Where:
+   sourceDirectory
+      The directory of the Standard source (.md) files
+      from which to extract the grammar.
+
+Options:
+   -wd, --working-directory
+      Directory to store intermediate generated files in: Java source code,
+      Java .class files, etc. Directory path follows option separated by
+      space or an equals sign (e.g. -wd path or -wd=path)
+   -gd, --grammar-directory
+      Directory containing grammar checks – for requirements see documentation.
+      If omitted the working directory and directory containing this command
+      will be searched.
+   -h, -?, --help
+      Displays this help and exits
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+USAGE
+}
+
+ScriptPath=$(realpath "${BASH_SOURCE[0]}")
+ScriptDir=$(dirname "$ScriptPath")
+
+sourceDirectory=
+optWorkingDirectoryOption=
+optGrammarPath=
+
+requireArgument=
+
+debugEcho "DoGrammarChecks |$#|$@|"
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            setVerbose
+            ;;
+         -q|--quiet)
+            setQuiet
+            ;;
+         -wd|--working-directory)
+            if [[ "$optWorkingDirectoryOption" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -wd=*|--working-directory=*)
+            if [[ "$optWorkingDirectoryOption" == "" ]]; then
+               optWorkingDirectoryOption="-wd=${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -gd|--grammar-directory)
+            if [[ "$optGrammarPath" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -gd=*|--grammar-directory=*)
+            if [[ "$optGrammarPath" == "" ]]; then
+               validateDirectoryPath optGrammarPath "${i#*=}" "Invalid directory: \"$i\"" -1
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$sourceDirectory" == "" ]]; then
+               validateDirectoryPath sourceDirectory "$i" "Invalid source directory \"$i\"" -1
+            elif [[ "$i" != "" ]]; then
+               usage "Unexpected argument ‘$i’"
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            -wd|--working-directory)
+               optWorkingDirectoryOption="-wd=$i"
+               requireArgument=""
+               ;;
+            -gd|--grammar-directory)
+               validateDirectoryPath optGrammarPath "${i}" "Invalid directory: ${requireArgument} \"$i\"" -1
+               requireArgument=""
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi      
+   fi
+done
+
+# check last command line option isn't missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+if [[ "$sourceDirectory" == "" ]]; then
+   usage "Missing sourceDirectory"
+fi
+
+verboseEcho "sourceDirectory = $sourceDirectory"
+verboseEcho "optWorkingDirectoryOption = $optWorkingDirectoryOption"
+verboseEcho "optGrammarPath = $optGrammarPath"
+
+# For grammar verification just build the parser
+
+BuildParser "$sourceDirectory" VerifyOnly "$optWorkingDirectoryOption"
+
+
+

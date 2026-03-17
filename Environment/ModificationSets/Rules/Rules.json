@@ -1,0 +1,19 @@
+{  "NullForgivingSemanticCheck":
+   [ "{ nullForgivingSemanticCheck(_localctx); }"
+   ],
+   "NextTwoAdjacentPredicate":
+   [ "{ nextTwoAdjacent() }?"
+   ],
+   "TypeArgumentListValidPredicate":
+   [ "{ !typeArgumentListValid($ctx) }? | { typeArgumentListValid($ctx) }?"
+   ],
+   "DeclarationExpressionPredicate":
+   [ "{ declarationExpressionPredicate($ctx) }?"
+   ],
+   "TypePatternPredicate":
+   [ "{ typePatternPredicate($ctx) }?"
+   ],
+   "ReplacePatternWithType":
+   [ "{ replacePatternWithType($ctx); }"
+   ]
+}

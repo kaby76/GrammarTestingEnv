@@ -1,0 +1,60 @@
+# This prints out the commands to setup the environment
+# By starting the name with an underscore this will not normally execute in bash,
+# which prevents it polluting the PATH. The file should be source'd and the output
+# executed, e.g. eval `source _setupEnvironment`
+
+scriptPath=$(realpath "${BASH_SOURCE[0]}")
+scriptDir=$(dirname "$scriptPath")
+
+addToPath()
+{
+   local pathVar
+   local rawElem
+   local newElem
+   case $# in
+      1)
+         pathVar="PATH"
+         rawElem=$1
+         ;;
+      2)
+         pathVar=$2
+         rawElem=$1
+         ;;
+      *)
+         echo echo "\"Usage: addToPath path [<pathvar>]\"" "; "
+         return
+   esac
+   if [ "$rawElem" == "." ]; then
+      newElem="."
+   else
+      newElem=`realpath "$rawElem"`
+   fi
+
+   if [[ ":${!pathVar}:" != *":$newElem:"* ]]; then
+      echo $pathVar="\"$newElem:\$$pathVar\"" "; "
+   fi
+}
+
+# The Antlr tool `antlr-4.9.2-complete.jar` is NOT included in the git archive.
+# It must be obtained and installed in Environment/Antlr
+if [[ (! -f "${scriptDir}/antlr-4.9.2-complete.jar") ]] ; then
+   echo echo "\"ERROR: The Antlr tool, antlr-4.9.2-complete.jar, must be installed in Environment/Antlr\"" "1>&2" "; "
+   echo echo "\"ERROR: and then script re-run. See Grammar Testing/ReadMe.md for details.\"" "1>&2" "; "   
+   echo "(exit -1)" # force error status
+else
+
+   echo echo "\"Environment setup for Antlr\"" "; "
+
+   if [ "$CLASSPATH" == "" ]; then
+      echo CLASSPATH="\"$scriptDir/antlr-4.9.2-complete.jar\"" "; "
+      echo export CLASSPATH "; "
+   else
+      addToPath "$scriptDir/antlr-4.9.2-complete.jar" "CLASSPATH"
+   fi
+   
+   echo echo "\" • Antlr jar added to CLASSPATH\"" "; "
+   
+   addToPath "$scriptDir/bin" "PATH"
+   
+   echo echo "\" • antlr & grun commands added to PATH\"" "; "
+fi

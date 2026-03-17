@@ -1,0 +1,330 @@
+#!/bin/bash
+
+# Do all checks, must pass in Standard source directory
+
+# Source common functions
+if [[ ( "$BG_BASHLIBRARY" == "" )
+   || ( ! -f "$BG_BASHLIBRARY" )
+   ]];
+then
+   echo "This script requires environment var BG_BASHLIBRARY" 1>&2
+   echo "to contain the path of the “common.bash” library." 1>&2
+   echo "Maybe the environment is not set up?" 1>&2
+   exit -1
+fi
+
+source "$BG_BASHLIBRARY"
+
+# This is picked up by usage() defined in common
+_usageDescription ()
+{
+   cat <<USAGE
+Usage: DoChecks sourceDirectory [options]
+
+Where:
+   sourceDirectory
+      The directory of the Standard source (.md) files
+      from which to extract the grammar.
+
+With no options checks grammar and then performs parsing tests.
+
+Options:
+   -g, --grammar
+      Perform grammar checks
+   -p, --parsing
+      Perform parsing tests
+   -d, --demo-parsing
+      Perform demo parsing tests 
+   -h, -?, --help
+      Displays this help and exits
+   -v, --verbose
+      Be (more) verbose
+   -q, --quiet
+      Reduce messages
+   -wd, --working-directory
+      Directory to store intermediate generated files in: Java source code,
+      Java .class files, etc. Directory path follows option separated by
+      space or an equals sign (e.g. -wd path or -wd=path)
+   -t, --tests-directory
+      Directory containing tests – for requirements see documentation.
+      If omitted the working directory and directory containing this command
+      will be searched.
+   -gd, --grammar-directory
+      Directory containing grammar checks – for requirements see documentation.
+      Implies -g/--grammar.
+      If omitted the tests directory, working directory and directory containing
+      this command will be searched.
+   -pd, --parsing-directory
+      Directory containing parsing tests – for requirements see documentation.
+      Implies -p/--parsing.
+      If omitted the tests directory, working directory and directory containing
+      this command will be searched.
+USAGE
+}
+
+ScriptPath=$(realpath "${BASH_SOURCE[0]}")
+ScriptDir=$(dirname "$ScriptPath")
+
+doGrammar=false
+doParsing=false
+doDemoOption=
+sourceDirectory=
+optWorkingDirectory=
+optTestPath=
+optGrammarPath=
+optParsingPath=
+
+requireArgument=
+
+for i in "$@"; do
+   if [[ "$requireArgument" == "" ]]; then
+      case "$i" in
+         -g|--grammar)
+            doGrammar=true
+            ;;
+         -p|--parsing)
+            doParsing=true
+            ;;
+         -d|--demo-parsing)
+            doParsing=true
+            doDemoOption="$i"
+            ;;
+         -h|--help|-\?)
+            usage
+            exit
+            ;;
+         -v|--verbose)
+            setVerbose
+            ;;
+         -q|--quiet)
+            setQuiet
+            ;;
+         -dbg)
+            setDebug
+            ;;
+         -wd|--working-directory)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -wd=*|--working-directory=*)
+            if [[ "$optWorkingDirectory" == "" ]]; then
+               optWorkingDirectory="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -t|--tests-directory)
+            if [[ "$optTestPath" == "" ]]; then
+               requireArgument=$i
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -t=*|--tests-directory=*)
+            if [[ "$optTestPath" == "" ]]; then
+               optTestPath="${i#*=}"
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -gd|--grammar-directory)
+            if [[ "$optGrammarPath" == "" ]]; then
+               requireArgument=$i
+               doGrammar=true
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -gd=*|--grammar-directory=*)
+            if [[ "$optGrammarPath" == "" ]]; then
+               optGrammarPath="${i#*=}"
+               doGrammar=true
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -pd|--parsing-directory)
+            if [[ "$optParsingPath" == "" ]]; then
+               requireArgument=$i
+               doParsing=true
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -pd=*|--parsing-directory=*)
+            if [[ "$optParsingPath" == "" ]]; then
+               optParsingPath="${i#*=}"
+               doParsing=true
+            else
+               usage "Unexpected option $i"
+            fi
+            ;;
+         -*)
+            usage "Unrecognised option $i"
+            ;;
+         *)
+            if [[ "$sourceDirectory" == "" ]]; then
+               validateDirectoryPath sourceDirectory "$i" "Invalid source directory \"$i\"" -1
+            elif [[ "$i" != "" ]]; then
+               usage "Unexpected argument ‘$i’"
+            fi
+            ;;
+      esac
+   else # looking for argument after option
+      if [[ "$i" == -* ]]; then
+         usage "Option $requireArgument missing argument"
+      else
+         case $requireArgument in
+            -wd|--working-directory)
+               optWorkingDirectory="$i"
+               requireArgument=""
+               ;;
+            -t|--tests-directory)
+               optTestPath="$i"
+               requireArgument=""
+               ;;
+            -gd|--grammar-directory)
+               optGrammarPath="$i"
+               requireArgument=""
+               ;;
+            -pd|--parsing-directory)
+               optParsingPath="$i"
+               requireArgument=""
+               ;;
+         esac
+         if [[ "$requireArgument" != "" ]]; then
+            errorExit "Internal error, argument expected on none argument option, contact developer"
+         fi
+      fi      
+   fi
+done
+
+# check last command line option isn't missing an argument
+
+if [[ "$requireArgument" != "" ]]; then
+   usage "Option $requireArgument missing argument"
+fi
+
+if [[ "$sourceDirectory" == "" ]]; then
+   usage "Missing sourceDirectory"
+fi
+
+if [[ ($doGrammar == false) && ($doParsing == false) ]] ; then
+   doGrammar=true
+   doParsing=true
+fi
+
+debugEcho "ScriptDir = $ScriptDir"
+debugEcho "sourceDirectory = $sourceDirectory"
+debugEcho "doGrammar = $doGrammar"
+debugEcho "doParsing = $doParsing"
+debugEcho "optWorkingDirectory = $optWorkingDirectory"
+debugEcho "optTestPath = $optTestPath"
+debugEcho "optGrammarPath = $optGrammarPath"
+debugEcho "optParsingPath = $optParsingPath"
+
+# arrays to pass arguments to DoGrammarChecks & DoParsingTests
+
+declare -a grammarOptions
+declare -a parsingOptions
+
+# locate grammar & parsing directories, if required
+# search order:
+# - optGrammarPath/optParsingPath
+# - Grammar/Parsing:
+#   - in optTestPath
+#   - in CWD
+#   - script relative
+
+grammarPath=
+if [[ $doGrammar == true ]]; then
+   searchForDirectory grammarPath "$optGrammarPath" "Grammar" "$optTestPath" "$BG_LIB_TESTS" "$ScriptDir" "checks"
+   grammarOptions+=("-gd=$grammarPath")
+fi
+
+parsingPath=
+if [[ $doParsing == true ]]; then
+   searchForDirectory parsingPath "$optParsingPath" "Parsing" "$optTestPath" "" "$ScriptDir" "tests"
+   parsingOptions+=("-pd=$parsingPath")
+fi
+
+# pass on demo if rewuired
+if [[ "$doDemoOption" != "" ]]; then
+   parsingOptions+=("$doDemoOption")
+fi
+
+# create working directory if needed and set up options to pass to subcommands
+if [[ "$optWorkingDirectory" != "" ]]; then
+   validateOrCreateDirectoryPath baseWorkingDirectory "$optWorkingDirectory" "Failed to create/access \"$optWorkingDirectory\""
+
+   grammarOptions+=("-wd=${baseWorkingDirectory}/Grammar")
+   parsingOptions+=("-wd=${baseWorkingDirectory}/Parsing")
+fi
+
+debugEcho "grammarOptions = ${grammarOptions[@]}"
+debugEcho "parsingOptions = ${parsingOptions[@]}"
+
+# Do grammar checks
+if [[ $doGrammar == true ]]; then
+   if [[ -x "${grammarPath}/DoGrammarChecks" ]]; then
+      if ! "${grammarPath}/DoGrammarChecks" "$sourceDirectory" "${grammarOptions[@]}" ; then
+         errorExit "Grammar checks failed" $?
+      else
+         infoOrQuietMessage "Grammar passed"
+      fi
+   else
+      which DoGrammarChecks >/dev/null
+      if [[ $? == 0 ]]; then
+         if DoGrammarChecks "$sourceDirectory" "${grammarOptions[@]}" ; then
+            infoOrQuietMessage "Grammar passed"
+         else
+            errorExit "Grammar checks failed" $?
+         fi
+      else
+         errorEcho "Script ”DoGrammarChecks” not found in the grammar checks directory or PATH."
+         errorEcho "Grammar checks directory: $grammarPath"
+         errorExit "Cannot run the checks"
+      fi
+   fi
+fi
+
+# Do parsing tests
+if [[ $doParsing == true ]]; then
+   if [[ -x "${parsingPath}/DoParsingTests" ]]; then
+      if "${parsingPath}/DoParsingTests" "$sourceDirectory" "${parsingOptions[@]}" ; then
+         infoOrQuietMessage "All parsing tests passed"
+      else
+         exitStatus=$?
+         if [[ $exitStatus == 255 ]]; then
+            errorExit "Parsing tests failed" $exitStatus
+         elif [[ $exitStatus == 254 ]]; then
+            errorExit "254 or more parsing tests failed" $exitStatus
+         else
+            errorExit "$exitStatus parsing tests failed" $exitStatus
+         fi
+      fi
+   else
+      which DoParsingTests >/dev/null
+      if [[ $? == 0 ]]; then
+         if DoParsingTests "$sourceDirectory" "${parsingOptions[@]}" ; then
+            infoOrQuietMessage "All parsing tests passed"
+         else
+            exitStatus=$?
+            if [[ $exitStatus == 255 ]]; then
+               errorExit "Parsing tests failed" $exitStatus
+            elif [[ $exitStatus == 254 ]]; then
+               errorExit "254 or more parsing tests failed" $exitStatus
+            else
+               errorExit "$exitStatus parsing tests failed" $exitStatus
+            fi
+         fi
+      else
+         errorEcho "Script ”DoParsingTests” not found in the parsing tests directory or PATH."
+         errorEcho "Parsing tests directory: $parsingPath"
+         errorExit "Cannot run the checks"
+      fi
+   fi
+fi

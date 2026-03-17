@@ -1,0 +1,40 @@
+# Run all the setups
+
+# This file must be source’ed so it can effect the calling environment
+
+# Doesn’t use any working variables to avoid polluting the calling environment
+
+# Each subfolder’s _setupEnvrionment outputs commands to effect the environment.
+# Each _setupEnvironment is invoked in a sub-shell which captures those commands
+# and these are passed to eval – so the commands effect the calling environment.
+
+# Each _setupEnvironment script is itself source’ed. This allows these script
+# files to be non-executable. This means that if the script adds its enclosing
+# folder to PATH then command completion in the shell will not expand to the script.
+
+# All this means the following lines are ugly ;-)
+
+eval `source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"/Tools/_setupEnvironment`
+if [[ $? != 0 ]]; then
+   (exit -1)
+fi
+
+eval `source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"/Antlr/_setupEnvironment`
+if [[ $? != 0 ]]; then
+   (exit -1)
+fi
+
+eval `source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"/ModificationSets/_setupEnvironment`
+if [[ $? != 0 ]]; then
+   (exit -1)
+fi
+
+eval `source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"/Tests/_setupEnvironment`
+if [[ $? != 0 ]]; then
+   (exit -1)
+fi
+
+eval `source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"/GrunTree/_setupEnvironment`
+if [[ $? != 0 ]]; then
+   (exit -1)
+fi
